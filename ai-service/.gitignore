@@ -1,0 +1,15 @@
+# Model weights are downloaded by scripts/download_models.py, never committed.
+models/*.onnx
+models/*.part
+
+# Local environment
+.venv/
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Test face photos are downloaded on demand, never committed.
+tests/.fixture-cache/

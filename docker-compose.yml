@@ -1,0 +1,115 @@
+# Local development stack: `docker compose up --build`, then open http://localhost:8080
+#
+# Only the web container is published. The AI service, Postgres, Redis and
+# MinIO stay on the private "backend" network (ports are bound to 127.0.0.1
+# for debugging tools only).
+
+x-laravel: &laravel
+    build:
+        context: .
+        target: app
+    image: facematch-app:local
+    env_file: .env.docker
+    depends_on:
+        postgres: { condition: service_healthy }
+        redis: { condition: service_healthy }
+        minio-init: { condition: service_completed_successfully }
+    networks: [backend]
+    restart: unless-stopped
+
+services:
+    app:
+        <<: *laravel
+        environment:
+            RUN_MIGRATIONS: 'true'
+            RUN_SEEDERS: 'true'
+
+    horizon:
+        <<: *laravel
+        command: ['php', 'artisan', 'horizon']
+        depends_on:
+            app: { condition: service_started }
+
+    scheduler:
+        <<: *laravel
+        command: ['php', 'artisan', 'schedule:work']
+        depends_on:
+            app: { condition: service_started }
+
+    web:
+        build:
+            context: .
+            target: web
+        depends_on: [app]
+        ports: ['8080:80']
+        networks: [backend]
+        restart: unless-stopped
+
+    ai:
+        build: ./ai-service
+        environment:
+            AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:-local-dev-token-change-me}
+        networks: [backend]
+        restart: unless-stopped
+
+    postgres:
+        image: pgvector/pgvector:0.8.1-pg17
+        environment:
+            POSTGRES_DB: facematch
+            POSTGRES_USER: facematch
+            POSTGRES_PASSWORD: secret
+        volumes: [postgres-data:/var/lib/postgresql/data]
+        ports: ['127.0.0.1:5432:5432']
+        healthcheck:
+            test: ['CMD-SHELL', 'pg_isready -U facematch -d facematch']
+            interval: 5s
+            retries: 20
+        networks: [backend]
+
+    redis:
+        image: redis:7.4-alpine
+        command: ['redis-server', '--appendonly', 'yes']
+        volumes: [redis-data:/data]
+        healthcheck:
+            test: ['CMD', 'redis-cli', 'ping']
+            interval: 5s
+            retries: 20
+        networks: [backend]
+
+    minio:
+        image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+        command: ['server', '/data', '--console-address', ':9001']
+        environment:
+            MINIO_ROOT_USER: facematch
+            MINIO_ROOT_PASSWORD: facematch-secret
+        volumes: [minio-data:/data]
+        ports: ['127.0.0.1:9001:9001']
+        healthcheck:
+            test: ['CMD', 'mc', 'ready', 'local']
+            interval: 5s
+            retries: 20
+        networks: [backend]
+
+    # Creates the private photo bucket (no anonymous access policy is ever set).
+    minio-init:
+        image: minio/mc:RELEASE.2025-04-16T18-13-26Z
+        depends_on:
+            minio: { condition: service_healthy }
+        entrypoint: >
+            /bin/sh -c "mc alias set local http://minio:9000 facematch facematch-secret &&
+            mc mb --ignore-existing local/facematch-photos &&
+            mc anonymous set none local/facematch-photos"
+        networks: [backend]
+
+    mailpit:
+        image: axllent/mailpit:v1.24
+        ports: ['127.0.0.1:8025:8025']
+        networks: [backend]
+
+networks:
+    backend:
+
+volumes:
+    postgres-data:
+    redis-data:
+    minio-data:

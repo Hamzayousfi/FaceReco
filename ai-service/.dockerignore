@@ -1,0 +1,21 @@
+# Keep the build context small and free of secrets and local artefacts.
+.venv/
+.env
+.env.*
+!.env.example
+.git/
+.gitignore
+.pytest_cache/
+**/__pycache__/
+**/*.py[cod]
+
+# Weights are downloaded and verified during the build, not copied in.
+models/
+
+# Not needed in the runtime image.
+tests/
+requirements-dev.txt
+pytest.ini
+README.md
+Dockerfile
+.dockerignore
